@@ -1,39 +1,110 @@
 # Arthera Document Studio (`arthera-doc-studio`)
 
-Standalone **Tier-2** Document Studio MCP server implementing a high-fidelity Office generation and visual self-inspection pipeline (Generate → LibreOffice PDF → Poppler PNG → Vision QA → Fix).
+High-fidelity Office MCP Server (`.xlsx` / `.pptx` / `.docx`) with **LibreOffice Calc formula auditing** and **Poppler visual self-inspection**.
 
-Designed to run either locally over `stdio`, remotely over `streamable-http` with Bearer token authentication, or as an independently deployable Docker container carrying LibreOffice + Poppler + CJK/Latin fonts—while keeping **Tier-1** zero-dependency Go OOXML exports in `aria-code` lightweight.
+Implements the **Tier-2** Claude-style document generation pipeline while keeping `aria-code`'s built-in Go OOXML tools (`export_xlsx`, `export_docx`, `export_pptx`) lightweight and zero-dependency:
 
-## Capabilities
-
-- `doc_studio_capabilities`: Reports installed Python OOXML libraries (`openpyxl`, `python-docx`, `python-pptx`), `soffice` (LibreOffice), and `pdftoppm` (Poppler) availability and active workspace confinement root.
-- `doc_build_xlsx`: Builds multi-sheet institutional Excel workbooks with Wall Street styling, live formulas, number formats, frozen panes, auto column widths, `Audit_Provenance` sheet, and optional LibreOffice Calc formula-error audit (`#REF!`, `#DIV/0!`, `#VALUE!`, `#NAME?`, `#N/A`, `#NUM!`).
-- `doc_build_pptx`: Builds 16:9 widescreen decks with preset themes (`executive-slate`, `midnight-finance`, `clean-light`), cover slides, KPI card grids, styled native tables, two-column split slides, and embedded PNG charts.
-- `doc_build_docx`: Builds executive Word reports with cover metadata, headers/footers, callout boxes, styled tables, embedded PNG charts, or `{{placeholder}}` template filling.
-- `doc_render_visual_qa`: Converts `.pptx`, `.docx`, or `.xlsx` to PDF via `soffice --headless --convert-to pdf` and renders page PNGs via `pdftoppm -png -r 150` for Vision-in-the-loop layout inspection.
-
-## Quick Start
-
-### Local `stdio` MCP
-
-```bash
-pip install -e .
-DOC_STUDIO_WORKSPACE=/path/to/workspace arthera-doc-studio --transport stdio
+```mermaid
+flowchart LR
+    A[Generate OOXML<br/>XLSX / PPTX / DOCX] --> B[LibreOffice Headless<br/>Calc Recalc & PDF]
+    B --> C[Poppler pdftoppm<br/>Page PNGs @ 150 DPI]
+    C --> D[Vision Self-Inspection<br/>Detect Clipping / Overlap / Errors]
+    D -->|Fix & Re-export| A
 ```
 
-### Remote `streamable-http` MCP
+---
 
-Non-loopback binds (`0.0.0.0`, etc.) require `--auth-token` or `DOC_STUDIO_BEARER_TOKEN`:
+## MCP Tools Reference
 
-```bash
-DOC_STUDIO_BEARER_TOKEN="change-me" \
-DOC_STUDIO_WORKSPACE=/workspace \
-arthera-doc-studio --transport streamable-http --host 0.0.0.0 --port 8080
-```
+| Tool | Purpose | Key Inputs | Degradation without `soffice` / `pdftoppm` |
+| :--- | :--- | :--- | :--- |
+| `doc_studio_capabilities` | Inspect runtime libraries, binaries, and active workspace root | — | Reports `visual_qa_ready: false` |
+| `doc_build_xlsx` | Build styled multi-sheet Excel workbooks with live formulas & `Audit_Provenance` | `output_path`, `sheets`, `title`, `provenance`, `run_formula_audit` | Builds `.xlsx` normally; `formula_audit.status = "skipped_no_soffice"` |
+| `doc_audit_xlsx` | Recalculate an existing `.xlsx` via LibreOffice Calc and scan for `#REF!`, `#DIV/0!`, `#VALUE!`, `#NAME?`, `#N/A`, `#NUM!` | `xlsx_path` | Returns `skipped_no_soffice` |
+| `doc_build_pptx` | Build 16:9 widescreen decks (`executive-slate`, `midnight-finance`, `clean-light`) with `cover`, `kpis`, `table`, `two_column`, `chart`, `bullets` slides | `output_path`, `slides`, `theme`, `title`, `subtitle` | Full `.pptx` generation (pure Python) |
+| `doc_build_docx` | Build executive Word reports (cover, callouts, tables, charts) or fill `{{placeholder}}` templates | `output_path`, `sections`, `template_path`, `replacements` | Full `.docx` generation (pure Python) |
+| `doc_render_visual_qa` | Convert `.pptx` / `.docx` / `.xlsx` → PDF → bounded page PNGs for Vision inspection | `input_path`, `output_dir`, `dpi`, `max_pages` | Returns `ok: false`, `error: "missing_dependency"` |
 
-### Docker (with LibreOffice + Poppler + CJK Fonts)
+---
+
+## Client Setup
+
+### 1. Claude Desktop / Claude Code (Docker `stdio`, Recommended for Visual QA)
+
+Docker bundles Python 3.12, LibreOffice, Poppler (`pdftoppm`), and Noto CJK / DejaVu fonts out of the box:
 
 ```bash
 docker build -t arthera-doc-studio:latest .
-docker run --rm -i -v "$PWD:/workspace" arthera-doc-studio:latest
+```
+
+Add to `claude_desktop_config.json` or `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "arthera-doc-studio": {
+      "command": "docker",
+      "args": [
+        "run", "--rm", "-i",
+        "-v", "/path/to/your/workspace:/workspace",
+        "arthera-doc-studio:latest"
+      ]
+    }
+  }
+}
+```
+
+### 2. Local Python `stdio` (`aria-code`, Claude Code, Codex CLI)
+
+```bash
+pip install -e .
+```
+
+```json
+{
+  "mcpServers": {
+    "arthera-doc-studio": {
+      "command": "arthera-doc-studio",
+      "args": ["--transport", "stdio"],
+      "env": {
+        "DOC_STUDIO_WORKSPACE": "/path/to/your/workspace"
+      }
+    }
+  }
+}
+```
+
+> **Note for `aria-code` users**: Cloning this repository alongside `aria-code` as `../arthera-doc-studio` (with a `.venv`) enables automatic MCP discovery by `aria-native` with zero manual configuration.
+
+### 3. Remote `streamable-http` (ChatGPT Connectors / Cloud Run)
+
+Non-loopback binds (`0.0.0.0`, etc.) **refuse to start** unless `--auth-token` or `DOC_STUDIO_BEARER_TOKEN` is set:
+
+```bash
+DOC_STUDIO_BEARER_TOKEN="replace-with-strong-secret" \
+DOC_STUDIO_WORKSPACE="/workspace" \
+arthera-doc-studio --transport streamable-http --host 0.0.0.0 --port 8080
+```
+
+For multi-user public ChatGPT Connectors or Claude Web Connectors, front the service with HTTPS and an OAuth 2.1 (PKCE) proxy/gateway.
+
+---
+
+## Environment & Security Model
+
+| Variable | Default | Behavior |
+| :--- | :--- | :--- |
+| `DOC_STUDIO_WORKSPACE` | Current working directory | All input, output, template, chart, and QA directory paths are resolved and strictly confined inside this root (`PermissionError` on traversal). |
+| `DOC_STUDIO_BEARER_TOKEN` | Unset | Required when binding `streamable-http` on non-loopback hosts; validated with constant-time `hmac.compare_digest`. |
+
+---
+
+## Agent Skill & Development
+
+- **Workflow Skill**: [`skills/document-studio/SKILL.md`](./skills/document-studio/SKILL.md) instructs agents to follow `doc_studio_capabilities` → Generate → `doc_render_visual_qa` → Vision Inspect → Fix.
+- **Run tests locally**:
+
+```bash
+pip install -e ".[dev]"
+pytest -q
 ```
