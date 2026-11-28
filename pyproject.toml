@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "arthera-doc-studio"
+version = "0.1.0"
+description = "Standalone Tier-2 Document Studio MCP server for high-fidelity XLSX/PPTX/DOCX generation and LibreOffice/Poppler visual QA."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "mcp>=1.0.0",
+  "openpyxl>=3.1.5",
+  "python-docx>=1.1.2",
+  "python-pptx>=1.0.2",
+  "Pillow>=10.4.0",
+  "uvicorn>=0.29.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0.0",
+]
+
+[project.scripts]
+arthera-doc-studio = "arthera_doc_studio.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
