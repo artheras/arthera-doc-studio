@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import os
 import shutil
@@ -52,6 +53,11 @@ def get_workspace_root(workspace_root: str | Path | None = None) -> Path:
     """Return the resolved workspace root used for path confinement."""
     raw = workspace_root or os.environ.get("DOC_STUDIO_WORKSPACE") or os.getcwd()
     return Path(raw).expanduser().resolve()
+
+
+def _file_digest_info(path: Path) -> tuple[str, int]:
+    data = path.read_bytes()
+    return hashlib.sha256(data).hexdigest(), len(data)
 
 
 def resolve_workspace_path(
@@ -307,9 +313,12 @@ def build_xlsx_workbook(
         if run_formula_audit
         else {"status": "skipped_by_request", "errors": []}
     )
+    digest, size_bytes = _file_digest_info(target)
     return {
         "ok": True,
         "output_path": str(target),
+        "output_sha256": digest,
+        "output_bytes": size_bytes,
         "sheets": sheet_summaries,
         "total_formulas": total_formulas,
         "formula_audit": audit_result,
@@ -588,9 +597,12 @@ def build_pptx_deck(
                 p.font.color.rgb = RGBColor(*palette["text"])
 
     prs.save(target)
+    digest, size_bytes = _file_digest_info(target)
     return {
         "ok": True,
         "output_path": str(target),
+        "output_sha256": digest,
+        "output_bytes": size_bytes,
         "slide_count": len(slides),
         "theme": theme,
     }
@@ -729,9 +741,12 @@ def build_docx_report(
             doc.add_picture(str(img_path), width=Inches(6.0))
 
     doc.save(target)
+    digest, size_bytes = _file_digest_info(target)
     return {
         "ok": True,
         "output_path": str(target),
+        "output_sha256": digest,
+        "output_bytes": size_bytes,
         "sections_added": len(sections or []),
         "placeholders_replaced": replaced_count,
     }

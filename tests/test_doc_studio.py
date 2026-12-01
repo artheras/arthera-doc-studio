@@ -84,6 +84,8 @@ def test_build_xlsx_workbook_with_formulas_and_provenance(
         workspace_root=tmp_path,
     )
     assert res["ok"] is True
+    assert len(res["output_sha256"]) == 64
+    assert res["output_bytes"] > 0
     assert res["total_formulas"] == 5
     assert res["formula_audit"]["status"] == "skipped_no_soffice"
 
