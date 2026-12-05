@@ -303,6 +303,7 @@ def test_jsonrpc_fallback_dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     tool_names = {t["name"] for t in list_resp["result"]["tools"]}
     assert "doc_build_xlsx" in tool_names
     assert "doc_render_visual_qa" in tool_names
+    assert {"doc_edit_xlsx", "doc_edit_pptx", "doc_edit_docx", "doc_inspect"} <= tool_names
 
     call_resp = handle_jsonrpc_message(
         {
@@ -444,3 +445,116 @@ def test_docx_template_preserves_hyperlink_and_line_break(tmp_path: Path) -> Non
     output = Document(tmp_path / "final.docx").paragraphs[0]
     assert output.text == "Issuer Example Lab\nSource: Research"
     assert output.hyperlinks[0].url == "https://example.com/research"
+
+
+def test_incremental_office_edits(tmp_path: Path) -> None:
+    from docx import Document
+    import openpyxl
+    from pptx import Presentation
+    from arthera_doc_studio import (
+        edit_docx_report,
+        edit_pptx_deck,
+        edit_xlsx_workbook,
+    )
+
+    # 1. Incremental XLSX edit
+    xlsx_res = build_xlsx_workbook(
+        "model.xlsx",
+        sheets=[
+            {
+                "name": "Revenue",
+                "columns": [{"header": "Quarter"}, {"header": "Amount"}],
+                "rows": [["Q1", 100], ["Q2", "=B2*1.1"]],
+            }
+        ],
+        run_formula_audit=False,
+        workspace_root=tmp_path,
+    )
+    assert xlsx_res["ok"] is True
+    edit_x = edit_xlsx_workbook(
+        "model.xlsx",
+        output_path="model_v2.xlsx",
+        cell_edits=[{"sheet": "Revenue", "cell": "B2", "value": 250}],
+        append_rows=[{"sheet": "Revenue", "rows": [["Q3", "=B3*1.2"]]}],
+        run_formula_audit=False,
+        workspace_root=tmp_path,
+    )
+    assert edit_x["ok"] is True
+    assert edit_x["edits_applied"] == 1
+    assert edit_x["rows_appended"] == 1
+    wb = openpyxl.load_workbook(tmp_path / "model_v2.xlsx")
+    ws = wb["Revenue"]
+    assert ws["B2"].value == 250
+    assert ws.cell(row=ws.max_row, column=1).value == "Q3"
+    assert ws.cell(row=ws.max_row, column=2).value == "=B3*1.2"
+
+    # 2. Incremental PPTX edit
+    pptx_res = build_pptx_deck(
+        "deck.pptx",
+        slides=[
+            {"layout": "cover", "title": "Deck {{year}}", "subtitle": "Draft"},
+            {"layout": "bullets", "title": "Highlights", "bullets": ["Item {{year}}"]},
+        ],
+        workspace_root=tmp_path,
+    )
+    assert pptx_res["ok"] is True
+    edit_p = edit_pptx_deck(
+        "deck.pptx",
+        output_path="deck_v2.pptx",
+        text_replacements={"{{year}}": "2026"},
+        slide_updates=[{"slide_index": 2, "title": "Key Highlights", "notes": "Updated note"}],
+        append_slides=[{"title": "Appendix", "bullets": ["Follow-up"]}],
+        workspace_root=tmp_path,
+    )
+    assert edit_p["ok"] is True
+    assert edit_p["slides_count"] == 3
+    assert edit_p["replacements_applied"] >= 2
+    prs = Presentation(str(tmp_path / "deck_v2.pptx"))
+    slide0_texts = [sh.text_frame.text for sh in prs.slides[0].shapes if sh.has_text_frame]
+    slide1_texts = [sh.text_frame.text for sh in prs.slides[1].shapes if sh.has_text_frame]
+    assert any("Deck 2026" in t for t in slide0_texts)
+    assert any("Key Highlights" in t for t in slide1_texts)
+    assert prs.slides[1].notes_slide.notes_text_frame.text == "Updated note"
+    assert prs.slides[2].shapes.title.text == "Appendix"
+
+    # 3. Incremental DOCX edit
+    docx_res = build_docx_report(
+        "memo.docx",
+        title="Memo {{client}}",
+        sections=[{"heading": "Overview", "paragraphs": ["Prepared for {{client}}."]}],
+        workspace_root=tmp_path,
+    )
+    assert docx_res["ok"] is True
+    edit_d = edit_docx_report(
+        "memo.docx",
+        output_path="memo_v2.docx",
+        replacements={"{{client}}": "Arthera"},
+        append_sections=[{"heading": "Next Steps", "bullets": ["Ship v2"]}],
+        workspace_root=tmp_path,
+    )
+    assert edit_d["ok"] is True
+    assert edit_d["placeholders_replaced"] >= 1
+    assert edit_d["sections_added"] == 1
+    doc = Document(str(tmp_path / "memo_v2.docx"))
+    full_text = "\n".join(p.text for p in doc.paragraphs)
+    assert "Prepared for Arthera." in full_text
+    assert "Ship v2" in full_text
+
+    # 4. Inspect XLSX / PPTX / DOCX before/after edits
+    from arthera_doc_studio import inspect_office_file
+
+    info_x = inspect_office_file("model_v2.xlsx", workspace_root=tmp_path)
+    assert info_x["kind"] == "xlsx"
+    assert info_x["sheets"][0]["name"] == "Revenue"
+
+    info_p = inspect_office_file("deck.pptx", workspace_root=tmp_path)
+    assert info_p["kind"] == "pptx"
+    assert info_p["placeholders"] == ["year"]
+
+    info_p2 = inspect_office_file("deck_v2.pptx", workspace_root=tmp_path)
+    assert info_p2["slides_count"] == 3
+    assert info_p2["slides"][1]["notes"] == "Updated note"
+
+    info_d = inspect_office_file("memo.docx", workspace_root=tmp_path)
+    assert info_d["kind"] == "docx"
+    assert "client" in info_d["placeholders"]

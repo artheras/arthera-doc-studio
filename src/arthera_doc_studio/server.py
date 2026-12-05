@@ -12,6 +12,10 @@ from .office_ops import (
     build_docx_report,
     build_pptx_deck,
     build_xlsx_workbook,
+    edit_docx_report,
+    edit_pptx_deck,
+    edit_xlsx_workbook,
+    inspect_office_file,
     render_visual_qa,
     studio_capabilities,
 )
@@ -92,6 +96,33 @@ TOOL_DISPATCHERS: dict[str, Any] = {
         output_dir=args.get("output_dir"),
         dpi=int(args.get("dpi", 150)),
         max_pages=int(args.get("max_pages", 12)),
+        workspace_root=args.get("workspace_root"),
+    ),
+    "doc_edit_xlsx": lambda args: edit_xlsx_workbook(
+        input_path=args["input_path"],
+        output_path=args.get("output_path"),
+        cell_edits=args.get("cell_edits"),
+        append_rows=args.get("append_rows"),
+        run_formula_audit=bool(args.get("run_formula_audit", True)),
+        workspace_root=args.get("workspace_root"),
+    ),
+    "doc_edit_pptx": lambda args: edit_pptx_deck(
+        input_path=args["input_path"],
+        output_path=args.get("output_path"),
+        text_replacements=args.get("text_replacements"),
+        slide_updates=args.get("slide_updates"),
+        append_slides=args.get("append_slides"),
+        workspace_root=args.get("workspace_root"),
+    ),
+    "doc_edit_docx": lambda args: edit_docx_report(
+        input_path=args["input_path"],
+        output_path=args.get("output_path"),
+        replacements=args.get("replacements"),
+        append_sections=args.get("append_sections"),
+        workspace_root=args.get("workspace_root"),
+    ),
+    "doc_inspect": lambda args: inspect_office_file(
+        input_path=args["input_path"],
         workspace_root=args.get("workspace_root"),
     ),
 }
@@ -201,6 +232,72 @@ def create_fastmcp_server() -> Any:
             dpi=dpi,
             max_pages=max_pages,
         )
+
+    @mcp.tool(
+        name="doc_edit_xlsx",
+        description="Incrementally edit cells, formulas, or append rows in an existing XLSX workbook while preserving existing sheets and formatting.",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False),
+    )
+    def doc_edit_xlsx_tool(
+        input_path: str,
+        output_path: str | None = None,
+        cell_edits: list[dict[str, Any]] | None = None,
+        append_rows: list[dict[str, Any]] | None = None,
+        run_formula_audit: bool = True,
+    ) -> dict[str, Any]:
+        return edit_xlsx_workbook(
+            input_path=input_path,
+            output_path=output_path,
+            cell_edits=cell_edits,
+            append_rows=append_rows,
+            run_formula_audit=run_formula_audit,
+        )
+
+    @mcp.tool(
+        name="doc_edit_pptx",
+        description="Incrementally edit an existing PPTX deck (replace text, update slide titles/notes, or append slides using existing layouts) while preserving masters.",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False),
+    )
+    def doc_edit_pptx_tool(
+        input_path: str,
+        output_path: str | None = None,
+        text_replacements: dict[str, str] | None = None,
+        slide_updates: list[dict[str, Any]] | None = None,
+        append_slides: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        return edit_pptx_deck(
+            input_path=input_path,
+            output_path=output_path,
+            text_replacements=text_replacements,
+            slide_updates=slide_updates,
+            append_slides=append_slides,
+        )
+
+    @mcp.tool(
+        name="doc_edit_docx",
+        description="Incrementally edit an existing DOCX document (replace placeholders or append sections/tables) while preserving styles, headers, and footers.",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False),
+    )
+    def doc_edit_docx_tool(
+        input_path: str,
+        output_path: str | None = None,
+        replacements: dict[str, str] | None = None,
+        append_sections: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        return edit_docx_report(
+            input_path=input_path,
+            output_path=output_path,
+            replacements=replacements,
+            append_sections=append_sections,
+        )
+
+    @mcp.tool(
+        name="doc_inspect",
+        description="Inspect an existing XLSX/PPTX/DOCX file (sheets, headers, slides, speaker notes, layouts, headings, and {{placeholders}}) before incremental editing.",
+        annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False),
+    )
+    def doc_inspect_tool(input_path: str) -> dict[str, Any]:
+        return inspect_office_file(input_path=input_path)
 
     return mcp
 
