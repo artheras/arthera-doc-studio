@@ -3,9 +3,11 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import tempfile
+from bisect import bisect_right
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -613,35 +615,81 @@ def build_pptx_deck(
 
 
 def _replace_placeholders_in_doc(doc: Any, replacements: dict[str, str]) -> int:
-    """Replace {{key}} tokens across paragraphs and tables in a python-docx Document."""
-    count = 0
+    """Fill body text without rewriting the other formatting runs."""
+    from docx.oxml.ns import qn
+    from docx.text.hyperlink import Hyperlink
+    from docx.text.run import Run
 
-    def _replace_paragraph(paragraph: Any) -> int:
-        local_count = 0
-        full = paragraph.text
-        updated = full
-        for k, v in replacements.items():
-            token = "{{" + k + "}}"
-            if token in updated:
-                local_count += updated.count(token)
-                updated = updated.replace(token, str(v))
-        if local_count > 0:
-            if paragraph.runs:
-                paragraph.runs[0].text = updated
-                for run in paragraph.runs[1:]:
-                    run.text = ""
+    tokens = {"{{" + key + "}}": str(value) for key, value in replacements.items()}
+    if not tokens:
+        return 0
+    pattern = re.compile("|".join(re.escape(token) for token in tokens))
+    plain_tags = {qn(tag) for tag in ("w:rPr", "w:t", "w:tab", "w:cr")}
+    break_tag = qn("w:br")
+
+    def is_text_run(item: Any) -> bool:
+        return isinstance(item, Run) and all(
+            child.tag in plain_tags or (child.tag == break_tag and not child.attrib)
+            for child in item._r
+        )
+
+    def replace_group(runs: list[Run]) -> int:
+        if not runs:
+            return 0
+        starts = []
+        text = []
+        offset = 0
+        for run in runs:
+            starts.append(offset)
+            text.append(run.text)
+            offset += len(text[-1])
+        matches = list(pattern.finditer("".join(text)))
+        # Replacing backwards leaves all earlier original offsets unchanged.
+        for match in reversed(matches):
+            start, end = match.span()
+            first = bisect_right(starts, start) - 1
+            last = bisect_right(starts, end - 1) - 1
+            prefix = runs[first].text[: start - starts[first]]
+            suffix = runs[last].text[end - starts[last] :]
+            value = tokens[match.group()]
+            if first == last:
+                runs[first].text = prefix + value + suffix
             else:
-                paragraph.text = updated
-        return local_count
+                runs[first].text = prefix + value
+                for run in runs[first + 1 : last]:
+                    run.text = ""
+                runs[last].text = suffix
+        return len(matches)
 
-    for p in doc.paragraphs:
-        count += _replace_paragraph(p)
-    for table in doc.tables:
-        for row in table.rows:
-            for cell in row.cells:
-                for p in cell.paragraphs:
-                    count += _replace_paragraph(p)
-    return count
+    def replace_runs(items: Any) -> int:
+        group: list[Run] = []
+        count = 0
+        for item in items:
+            if is_text_run(item):
+                if item.text:
+                    group.append(item)
+            else:
+                # Treat hyperlinks and non-text runs (fields, images, page breaks)
+                # as boundaries; they must not be flattened into surrounding text.
+                count += replace_group(group)
+                group.clear()
+                if isinstance(item, Hyperlink):
+                    count += replace_runs(item.runs)
+        return count + replace_group(group)
+
+    seen_cells = set()
+
+    def replace_container(container: Any) -> int:
+        count = sum(replace_runs(p.iter_inner_content()) for p in container.paragraphs)
+        for table in container.tables:
+            for row in table.rows:
+                for cell in row.cells:
+                    if cell._tc not in seen_cells:
+                        seen_cells.add(cell._tc)
+                        count += replace_container(cell)
+        return count
+
+    return replace_container(doc)
 
 
 def build_docx_report(

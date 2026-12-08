@@ -366,3 +366,81 @@ def test_sdk_can_build_streamable_http_app() -> None:
     from arthera_doc_studio.server import create_fastmcp_server
 
     assert callable(create_fastmcp_server().streamable_http_app())
+
+
+def test_docx_template_preserves_split_run_formatting(tmp_path: Path) -> None:
+    from docx.shared import RGBColor
+
+    template = Document()
+    para = template.add_paragraph()
+    para.add_run("Risk memo: ").bold = True
+    para.add_run("{{mar").font.color.rgb = RGBColor.from_string("007F71")
+    end = para.add_run("gin}} of annual sales")
+    end.italic = True
+    para.add_run(" — approved").underline = True
+    template.save(tmp_path / "template.docx")
+
+    result = build_docx_report(
+        "final.docx", template_path="template.docx",
+        replacements={"margin": "74.99%"}, workspace_root=tmp_path,
+    )
+    assert result["placeholders_replaced"] == 1
+    runs = Document(tmp_path / "final.docx").paragraphs[0].runs
+    assert [(r.text, r.bold, r.italic, r.underline) for r in runs] == [
+        ("Risk memo: ", True, None, None),
+        ("74.99%", None, None, None),
+        (" of annual sales", None, True, None),
+        (" — approved", None, None, True),
+    ]
+    assert str(runs[1].font.color.rgb) == "007F71"
+
+
+def test_docx_template_nested_merged_cells_and_literal_replacement(tmp_path: Path) -> None:
+    template = Document()
+    table = template.add_table(rows=1, cols=2)
+    outer_cell = table.cell(0, 0).merge(table.cell(0, 1))
+    nested_cell = outer_cell.add_table(rows=1, cols=1).cell(0, 0)
+    nested_cell.text = "{{summary}} / {{ticker}} / {{ticker}}"
+    template.save(tmp_path / "template.docx")
+
+    result = build_docx_report(
+        "final.docx", template_path="template.docx",
+        replacements={"summary": "Literal {{ticker}}", "ticker": "SYNTH"},
+        workspace_root=tmp_path,
+    )
+    output = Document(tmp_path / "final.docx")
+    assert result["placeholders_replaced"] == 3
+    assert output.tables[0].cell(0, 0).tables[0].cell(0, 0).text == (
+        "Literal {{ticker}} / SYNTH / SYNTH"
+    )
+
+
+def test_docx_template_preserves_hyperlink_and_line_break(tmp_path: Path) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.opc.constants import RELATIONSHIP_TYPE
+
+    template = Document()
+    para = template.add_paragraph()
+    para.add_run("Issuer {{issuer}}\nSource: ")
+    link = OxmlElement("w:hyperlink")
+    link.set(qn("r:id"), para.part.relate_to(
+        "https://example.com/research", RELATIONSHIP_TYPE.HYPERLINK, is_external=True,
+    ))
+    inner_run = OxmlElement("w:r")
+    text = OxmlElement("w:t")
+    text.text = "{{label}}"
+    inner_run.append(text)
+    link.append(inner_run)
+    para._p.append(link)
+    template.save(tmp_path / "template.docx")
+
+    result = build_docx_report(
+        "final.docx", template_path="template.docx",
+        replacements={"issuer": "Example Lab", "label": "Research"},
+        workspace_root=tmp_path,
+    )
+    assert result["placeholders_replaced"] == 2
+    output = Document(tmp_path / "final.docx").paragraphs[0]
+    assert output.text == "Issuer Example Lab\nSource: Research"
+    assert output.hyperlinks[0].url == "https://example.com/research"
