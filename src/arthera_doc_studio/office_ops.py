@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+# Preserved as a public list of common tokens; audits use the cell type.
 FORMULA_ERROR_TOKENS = ("#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "#NUM!")
 
 PPTX_THEMES: dict[str, dict[str, tuple[int, int, int]]] = {
@@ -116,13 +117,12 @@ def _scan_workbook_for_errors(xlsx_path: Path) -> list[dict[str, Any]]:
             ws = wb[sheet_name]
             for row in ws.iter_rows(values_only=False):
                 for cell in row:
-                    val = cell.value
-                    if isinstance(val, str) and any(tok in val for tok in FORMULA_ERROR_TOKENS):
+                    if cell.data_type == "e":
                         errors.append(
                             {
                                 "sheet": sheet_name,
                                 "cell": cell.coordinate,
-                                "value": val,
+                                "value": cell.value,
                             }
                         )
     finally:
@@ -147,7 +147,11 @@ def audit_xlsx_formulas(
 
     with tempfile.TemporaryDirectory(prefix="doc_studio_audit_") as tmpdir:
         proc = subprocess.run(
-            [soffice, "--headless", "--convert-to", "xlsx", "--outdir", tmpdir, str(target)],
+            [
+                soffice,
+                f"-env:UserInstallation={(Path(tmpdir) / 'profile').as_uri()}",
+                "--headless", "--convert-to", "xlsx", "--outdir", tmpdir, str(target),
+            ],
             capture_output=True,
             text=True,
             timeout=60,
@@ -785,9 +789,13 @@ def render_visual_qa(
         }
 
     assert soffice is not None and pdftoppm is not None
-    with tempfile.TemporaryDirectory(prefix="doc_studio_pdf_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix=".doc-studio-", dir=out_dir) as tmpdir:
         pdf_proc = subprocess.run(
-            [soffice, "--headless", "--convert-to", "pdf", "--outdir", tmpdir, str(source)],
+            [
+                soffice,
+                f"-env:UserInstallation={(Path(tmpdir) / 'profile').as_uri()}",
+                "--headless", "--convert-to", "pdf", "--outdir", tmpdir, str(source),
+            ],
             capture_output=True,
             text=True,
             timeout=90,
@@ -801,7 +809,7 @@ def render_visual_qa(
                 "message": (pdf_proc.stderr or pdf_proc.stdout or "PDF conversion failed").strip(),
             }
 
-        prefix = out_dir / f"{source.stem}_page"
+        prefix = Path(tmpdir) / "page"
         png_proc = subprocess.run(
             [pdftoppm, "-png", "-r", str(int(dpi)), str(pdf_path), str(prefix)],
             capture_output=True,
@@ -816,8 +824,23 @@ def render_visual_qa(
                 "message": (png_proc.stderr or png_proc.stdout or "PNG rendering failed").strip(),
             }
 
-    all_pages = sorted(out_dir.glob(f"{source.stem}_page-*.png"))
-    bounded_pages = all_pages[: max(1, int(max_pages))]
+        # Only the current conversion counts. A reused output directory may
+        # hold extra PNGs from an earlier, longer version of the document.
+        all_pages = sorted(
+            Path(tmpdir).glob("page-*.png"),
+            key=lambda page: int(page.stem.removeprefix("page-")),
+        )
+        if not all_pages:
+            return {
+                "ok": False,
+                "error": "pdftoppm_failed",
+                "message": "PNG rendering produced no pages.",
+            }
+        bounded_pages = []
+        for page in all_pages[: max(1, int(max_pages))]:
+            path = out_dir / f"{source.stem}_{page.name}"
+            page.replace(path)
+            bounded_pages.append(path)
 
     pil_image = None
     if importlib.util.find_spec("PIL") is not None:
