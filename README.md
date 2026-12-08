@@ -16,6 +16,11 @@ flowchart LR
 
 ## MCP Tools Reference
 
+Formula audits distinguish actual spreadsheet error cells from text that quotes
+an error code. Visual QA counts and returns only pages from the current render,
+even when reusing an output directory.
+
+
 | Tool | Purpose | Key Inputs | Degradation without `soffice` / `pdftoppm` |
 | :--- | :--- | :--- | :--- |
 | `doc_studio_capabilities` | Inspect runtime libraries, binaries, and active workspace root | — | Reports `visual_qa_ready: false` |

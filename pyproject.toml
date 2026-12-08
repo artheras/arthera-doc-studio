@@ -9,7 +9,7 @@ description = "Standalone Tier-2 Document Studio MCP server for high-fidelity XL
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-  "mcp>=1.0.0",
+  "mcp>=1.29,<2",
   "openpyxl>=3.1.5",
   "python-docx>=1.1.2",
   "python-pptx>=1.0.2",

@@ -315,3 +315,54 @@ def test_jsonrpc_fallback_dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert call_resp is not None
     payload = json.loads(call_resp["result"]["content"][0]["text"])
     assert payload["workspace_root"] == str(tmp_path.resolve())
+
+
+def test_formula_scan_distinguishes_text_from_real_error_cells(tmp_path: Path) -> None:
+    path = tmp_path / "research.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws["A1"] = "Historical #N/A in supplied data"
+    ws["A2"] = "#N/A"
+    ws["A2"].data_type = "s"  # Excel's literal text cell, not an evaluated error.
+    ws["A3"] = "#NULL!"
+    ws["A4"] = "#DIV/0!"
+    wb.save(path)
+    wb.close()
+
+    errors = _scan_workbook_for_errors(path)
+    assert [(error["cell"], error["value"]) for error in errors] == [
+        ("A3", "#NULL!"),
+        ("A4", "#DIV/0!"),
+    ]
+
+
+def test_visual_qa_excludes_stale_pages_from_previous_render(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    (tmp_path / "report.pptx").write_bytes(b"document")
+    output_dir = tmp_path / "report_qa_pages"
+    output_dir.mkdir()
+    _make_sample_png(output_dir / "report_page-2.png")
+
+    def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[0].endswith("soffice"):
+            outdir = Path(cmd[cmd.index("--outdir") + 1])
+            (outdir / "report.pdf").write_bytes(b"%PDF-1.4")
+        else:
+            _make_sample_png(Path(f"{cmd[-1]}-1.png"))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr("arthera_doc_studio.office_ops.shutil.which", lambda name: name)
+    monkeypatch.setattr("arthera_doc_studio.office_ops.subprocess.run", fake_run)
+    result = render_visual_qa("report.pptx", workspace_root=tmp_path)
+    assert result["ok"]
+    assert result["total_pages"] == result["returned_pages"] == 1
+    assert result["pages"][0]["path"] == str(output_dir / "report_page-1.png")
+
+
+def test_sdk_can_build_streamable_http_app() -> None:
+    from arthera_doc_studio.server import create_fastmcp_server
+
+    assert callable(create_fastmcp_server().streamable_http_app())
