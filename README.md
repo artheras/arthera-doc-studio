@@ -32,6 +32,28 @@ even when reusing an output directory.
 
 ---
 
+## Fill an existing report template
+
+In Word, put plain-text tokens such as `{{company}}` and `{{gross_margin}}`
+in the document body or in a table cell. Request `doc_build_docx` with these
+arguments (all file paths are relative to your workspace):
+
+```json
+{
+  "template_path": "templates/review.docx",
+  "output_path": "output/review.docx",
+  "replacements": {"company": "Example Lab", "gross_margin": "74.99%"}
+}
+```
+
+The values in this example are synthetic. Tokens can span normal Word text
+runs: replacement text uses the formatting of the token's first character.
+Surrounding emphasis and links stay in place. Replacements are literal (not
+recursively expanded); the response reports `placeholders_replaced`. Treat
+tokens split across paragraphs, drawings, or fields as unsupported. For this
+tool, use body text rather than header/footer tokens. Preview the resulting
+document with `doc_render_visual_qa` before sharing it.
+
 ## Client Setup
 
 ### 1. Claude Desktop / Claude Code (Docker `stdio`, Recommended for Visual QA)
