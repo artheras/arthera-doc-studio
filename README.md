@@ -28,6 +28,10 @@ even when reusing an output directory.
 | `doc_audit_xlsx` | Recalculate an existing `.xlsx` via LibreOffice Calc and scan for `#REF!`, `#DIV/0!`, `#VALUE!`, `#NAME?`, `#N/A`, `#NUM!` | `xlsx_path` | Returns `skipped_no_soffice` |
 | `doc_build_pptx` | Build 16:9 widescreen decks (`executive-slate`, `midnight-finance`, `clean-light`) with `cover`, `kpis`, `table`, `two_column`, `chart`, `bullets` slides | `output_path`, `slides`, `theme`, `title`, `subtitle` | Full `.pptx` generation (pure Python) |
 | `doc_build_docx` | Build executive Word reports (cover, callouts, tables, charts) or fill `{{placeholder}}` templates | `output_path`, `sections`, `template_path`, `replacements` | Full `.docx` generation (pure Python) |
+| `doc_inspect` | Inspect sheets/headers, slides/notes/layouts, headings, and `{{placeholders}}` of existing Office files | `input_path` | Full inspection (pure Python) |
+| `doc_edit_xlsx` | Incrementally edit cells/formulas or append rows in an existing `.xlsx` while preserving formatting | `input_path`, `output_path`, `cell_edits`, `append_rows`, `run_formula_audit` | Edits `.xlsx` normally; `formula_audit.status = "skipped_no_soffice"` |
+| `doc_edit_pptx` | Incrementally edit an existing `.pptx` (replace text, update slides/notes, append slides using existing layouts) | `input_path`, `output_path`, `text_replacements`, `slide_updates`, `append_slides` | Full `.pptx` editing (pure Python) |
+| `doc_edit_docx` | Incrementally edit an existing `.docx` (replace placeholders or append sections) while preserving styles | `input_path`, `output_path`, `replacements`, `append_sections` | Full `.docx` editing (pure Python) |
 | `doc_render_visual_qa` | Convert `.pptx` / `.docx` / `.xlsx` → PDF → bounded page PNGs for Vision inspection | `input_path`, `output_dir`, `dpi`, `max_pages` | Returns `ok: false`, `error: "missing_dependency"` |
 
 ---
